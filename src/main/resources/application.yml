@@ -1,0 +1,73 @@
+spring:
+  application:
+    name: payment-transaction-service
+  threads:
+    virtual:
+      enabled: true           # Java 21 virtual threads for request handling (blocking I/O stays cheap)
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/payments}
+    username: ${DB_USER:payments}
+    password: ${DB_PASSWORD:payments}
+  jpa:
+    open-in-view: false       # no lazy-loading surprises in the web layer
+    hibernate:
+      ddl-auto: validate      # Flyway owns the schema; Hibernate only checks it matches
+  flyway:
+    locations: classpath:db/migration
+  mvc:
+    problemdetails:
+      enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all                             # wait for every in-sync replica: no loss if the leader dies
+      properties:
+        enable.idempotence: true            # broker drops duplicates caused by producer retries
+        max.in.flight.requests.per.connection: 5   # the maximum that still keeps order with idempotence
+        max.block.ms: 5000                  # fail fast instead of blocking 60 s when Kafka is down
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000          # total retry budget per message
+    consumer:
+      auto-offset-reset: earliest           # a new consumer group starts at the oldest kept event, not "now"
+    listener:
+      concurrency: 3                        # one consumer thread per partition
+
+payments:
+  default-merchant-id: ${DEFAULT_MERCHANT_ID:mch_demo}
+  idempotency:
+    ttl: PT24H                # keys and stored responses are remembered for 24 hours
+    lease: PT30S              # must exceed the slowest request (acquirer timeouts keep it far below)
+    max-body-bytes: 65536
+    cleanup-interval: PT1H
+  outbox:
+    topic: payments.events
+    partitions: 3
+    replicas: ${KAFKA_TOPIC_REPLICAS:1}
+    poll-interval: PT0.5S
+    batch-size: 100
+    send-timeout: PT10S
+    retention: P7D            # published rows kept this long for debugging, then deleted
+    cleanup-interval: PT1H
+  webhooks:
+    consumer-group: webhook-dispatcher
+    connect-timeout: PT2S
+    read-timeout: PT5S
+    max-attempts: 4           # then the event goes to payments.events.DLT
+    initial-backoff: PT0.5S   # doubles per retry: 0.5 s, 1 s, 2 s
+    allow-insecure-urls: ${WEBHOOKS_ALLOW_INSECURE_URLS:false}   # true only for local http:// receivers
+    delivery-retention: P14D
+    cleanup-interval: PT1H
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  swagger-ui:
+    path: /docs
