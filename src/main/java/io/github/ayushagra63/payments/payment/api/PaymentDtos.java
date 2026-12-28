@@ -1,6 +1,8 @@
 package io.github.ayushagra63.payments.payment.api;
 
 import io.github.ayushagra63.payments.common.Money;
+import io.github.ayushagra63.payments.ledger.JournalEntry;
+import io.github.ayushagra63.payments.ledger.LedgerStore;
 import io.github.ayushagra63.payments.payment.domain.Payment;
 import io.github.ayushagra63.payments.payment.domain.PaymentEvent;
 import io.github.ayushagra63.payments.payment.domain.Refund;
@@ -14,6 +16,8 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 /** Request and response bodies. Kept separate from entities so the API contract can't drift by accident. */
@@ -112,6 +116,31 @@ public final class PaymentDtos {
         static PaymentEventResponse from(PaymentEvent e) {
             return new PaymentEventResponse(e.getId(), e.getType().name(), AmountDto.from(e.amount()),
                     e.getStatusAfter().name(), e.getDetail(), e.getCreatedAt());
+        }
+    }
+
+    public record PostingResponse(String account, String direction, AmountDto amount) {
+
+        static PostingResponse from(JournalEntry.Posting p) {
+            return new PostingResponse(p.account().code(), p.direction().name().toLowerCase(Locale.ROOT),
+                    AmountDto.from(p.amount()));
+        }
+    }
+
+    public record LedgerEntryResponse(UUID id, UUID eventId, String description, List<PostingResponse> postings,
+                                      Instant createdAt) {
+
+        static LedgerEntryResponse from(JournalEntry e) {
+            return new LedgerEntryResponse(e.id(), e.eventId(), e.description(),
+                    e.postings().stream().map(PostingResponse::from).toList(), e.createdAt());
+        }
+    }
+
+    /** A balance on the account's normal side: what is owed, not a signed debit-minus-credit number. */
+    public record BalanceResponse(String account, String currency, long balance) {
+
+        static BalanceResponse from(LedgerStore.Balance b) {
+            return new BalanceResponse(b.account().code(), b.currency(), b.balanceMinor());
         }
     }
 }

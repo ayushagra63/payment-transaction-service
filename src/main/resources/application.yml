@@ -57,6 +57,35 @@ payments:
     allow-insecure-urls: ${WEBHOOKS_ALLOW_INSECURE_URLS:false}   # true only for local http:// receivers
     delivery-retention: P14D
     cleanup-interval: PT1H
+  ledger:
+    reconciliation-interval: PT1H
+    reconciliation-lookback: PT2H   # longer than the interval, so one failed run is covered by the next
+
+# Acquirer resilience. Which response codes count as failures is decided in code (ResilientAcquirerGateway);
+# only the numbers live here. Worst case for one call: 3 attempts x 2 s + 0.1 s + 0.2 s backoff, well inside the
+# 30 s idempotency lease.
+resilience4j:
+  timelimiter:
+    instances:
+      acquirer:
+        timeout-duration: 2s          # per attempt; a real network adapter would also set socket timeouts
+        cancel-running-future: true
+  circuitbreaker:
+    instances:
+      acquirer:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 20       # judge the last 20 calls...
+        minimum-number-of-calls: 10   # ...but only once there are at least 10
+        failure-rate-threshold: 50    # open when half of them were soft failures, timeouts or errors
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+  retry:
+    instances:
+      acquirer:
+        max-attempts: 3               # 1 call + 2 retries, soft codes only
+        wait-duration: 100ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
 
 management:
   endpoints:

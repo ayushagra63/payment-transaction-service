@@ -2,10 +2,10 @@
 
 A card payment service built the way production payment systems are: exact money arithmetic, a
 strict payment state machine, an append-only audit trail, and PCI-aware card handling — with
-idempotent APIs, a transactional outbox to Kafka, a double-entry ledger and ML fraud scoring on the
-roadmap.
+idempotent APIs, a transactional outbox to Kafka, a double-entry ledger and a resilient acquirer
+client — with ML fraud scoring on the roadmap.
 
-**Stack:** Java 21 · Spring Boot 4 · PostgreSQL 16 · Flyway · Kafka · Testcontainers · (Resilience4j, ONNX Runtime, Spring AI — upcoming)
+**Stack:** Java 21 · Spring Boot 4 · PostgreSQL 16 · Flyway · Kafka · Resilience4j · Testcontainers · (ONNX Runtime, Spring AI — upcoming)
 
 ## Payment lifecycle
 
@@ -41,6 +41,12 @@ stateDiagram-v2
 | CloudEvents 1.0 envelope | Vendor-neutral `id` / `type` / `subject`; consumers dedupe on `id`. Event payloads contain no card data. |
 | Webhooks signed per the Standard Webhooks spec | Receivers can use any off-the-shelf verifier; the signed timestamp blocks replays. Tested against the spec's published reference signature. |
 | Inbox table + dead-letter topic | Kafka is at-least-once, so `(event, endpoint)` deliveries are recorded and duplicates skipped. A failing endpoint is retried with backoff, then the event is parked on `payments.events.DLT` — while that merchant's healthy endpoints still receive it exactly once. |
+| Double-entry ledger written in the payment's transaction | Capture and refund each post a balanced journal entry next to the event and outbox row, so the books can never disagree with the payment. A `switch` expression over event types makes a new type fail to compile until someone decides whether it moves money. |
+| Ledger balance and immutability enforced by the database | A deferred constraint trigger rejects any entry whose debits ≠ credits (or that mixes currencies) at commit; row and `TRUNCATE` triggers make both tables append-only — mistakes are fixed with a reversing entry. |
+| Reconciliation job | Hourly, compares `captured − refunded` on each recently changed payment with its `merchant_payable` postings and logs every mismatch (e.g. a hand-edited row). |
+| Retry only soft decline codes | 91/96 mean "not processed", so retrying cannot charge twice. Hard declines are never retried (networks fine merchants for it), and timeouts/errors are never retried because the outcome is unknown. |
+| Circuit breaker that ignores hard declines | "Insufficient funds" is a healthy acquirer answering quickly; only soft codes, timeouts and errors count, so a burst of declines can't cut every merchant off. |
+| `Retry(CircuitBreaker(TimeLimiter(call)))` | Each attempt is timed and counted; an open breaker stops retries at once. Thresholds are YAML, the decline-code rules are Java (`ResilientAcquirerGateway`). |
 
 ## API
 
@@ -53,6 +59,8 @@ stateDiagram-v2
 | `POST` | `/v1/payments/{id}/refunds` | Refund all or part of the captured amount |
 | `GET` | `/v1/payments/{id}/refunds` | List refunds |
 | `GET` | `/v1/payments/{id}/events` | Audit trail, oldest first |
+| `GET` | `/v1/payments/{id}/ledger` | Ledger entries (balanced debit/credit postings) for a payment |
+| `GET` | `/v1/ledger/balances` | This merchant's balance per account and currency |
 | `POST` | `/v1/webhook-endpoints` | Register an HTTPS endpoint for this merchant's events (returns the signing secret once) |
 
 Interactive docs at `/docs` once running.
@@ -117,6 +125,32 @@ boolean ok = WebhookSigner.verify(secret, headers.get("webhook-id"), headers.get
 Verify the **raw** body before parsing it, reject timestamps older than five minutes, and answer `2xx`
 quickly. Non-`2xx` responses are retried (0.5 s, 1 s, 2 s), then the event goes to `payments.events.DLT`.
 
+### Ledger
+
+Each money movement is a journal entry whose postings sum to zero:
+
+| Event | Debit | Credit |
+|---|---|---|
+| Capture | `acquirer_receivable` (asset: the acquirer owes us) | `merchant_payable` (liability: we owe the merchant) |
+| Refund | `merchant_payable` | `acquirer_receivable` |
+
+Authorizations, voids, declines and failures move no money and post nothing. Balances are reported on the
+account's normal side, so `merchant_payable` is simply "what we owe this merchant". Settlement from the
+acquirer, fees and payouts are out of scope.
+
+### When the acquirer misbehaves
+
+| Situation | Authorization | Capture / void / refund |
+|---|---|---|
+| Hard decline (05, 51, 54, 59) | `DECLINED`, one call, no retry | `502 acquirer_error` |
+| Soft code (91, 96) | retried twice (100 ms, 200 ms), then `FAILED` | retried twice, then `502 acquirer_error` |
+| No answer within 2 s, or an error | `FAILED` (96), not retried | `503 acquirer_unavailable`, not retried |
+| Circuit open (≥ 50 % of the last 20 calls failed) | `FAILED` (91) without calling the acquirer | `503 acquirer_unavailable` + `Retry-After` |
+
+A `503` rolls back and releases the idempotency key, so the client retries the same request with the same
+key. **Known limit:** after a timeout on a capture or refund the acquirer may still have processed it; a
+real deployment reconciles against the acquirer's settlement file to catch that, which is not modelled here.
+
 ### Test cards (simulated acquirer)
 
 | Number | Outcome |
@@ -144,9 +178,9 @@ docker compose up -d && ./mvnw spring-boot:run
 - [x] Core domain: money, state machine, audit trail, PCI-aware card handling
 - [x] Idempotency keys (request fingerprint, response replay, concurrent-request handling)
 - [x] Transactional outbox → Kafka, HMAC-signed webhooks, dead-letter topic
-- [ ] Double-entry ledger and reconciliation
+- [x] Double-entry ledger and reconciliation
 - [ ] API-key auth per merchant, card vault tokenization, rate limiting
-- [ ] Acquirer resilience: timeouts, circuit breaker, decline-code-aware retry
+- [x] Acquirer resilience: timeouts, circuit breaker, decline-code-aware retry
 - [ ] ML fraud scoring (ONNX) with explainable reasons
 - [ ] MCP server for natural-language payment operations
 - [ ] OpenTelemetry, Prometheus/Grafana, CI pipeline, load tests

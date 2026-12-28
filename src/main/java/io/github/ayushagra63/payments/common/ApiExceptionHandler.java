@@ -1,6 +1,7 @@
 package io.github.ayushagra63.payments.common;
 
 import io.github.ayushagra63.payments.payment.acquirer.AcquirerException;
+import io.github.ayushagra63.payments.payment.acquirer.AcquirerUnavailableException;
 import io.github.ayushagra63.payments.payment.card.InvalidCardException;
 import io.github.ayushagra63.payments.payment.domain.PaymentNotFoundException;
 import io.github.ayushagra63.payments.payment.domain.PaymentRuleException;
@@ -16,6 +17,7 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import java.net.URI;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -54,6 +56,21 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     ProblemDetail badArgument(IllegalArgumentException e) {
         return problem(HttpStatus.BAD_REQUEST, "invalid_request", "Invalid request", e.getMessage());
+    }
+
+    /**
+     * The acquirer gave no answer. Nothing was saved (the transaction rolled back) and an idempotency key is
+     * released on a 5xx, so retrying the same request with the same key after {@code Retry-After} is safe.
+     */
+    @ExceptionHandler(AcquirerUnavailableException.class)
+    ResponseEntity<ProblemDetail> acquirerUnavailable(AcquirerUnavailableException e) {
+        ProblemDetail pd = problem(HttpStatus.SERVICE_UNAVAILABLE, "acquirer_unavailable", "Card network unavailable",
+                e.getMessage());
+        pd.setProperty("reason", e.reason().name().toLowerCase(Locale.ROOT));
+        long seconds = Math.max(1, (e.retryAfter().toMillis() + 999) / 1000);   // round up, at least 1 s
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(seconds))
+                .body(pd);
     }
 
     @ExceptionHandler(AcquirerException.class)

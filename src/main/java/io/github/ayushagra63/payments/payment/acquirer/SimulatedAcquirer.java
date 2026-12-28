@@ -4,7 +4,6 @@ import io.github.ayushagra63.payments.common.Money;
 import io.github.ayushagra63.payments.payment.card.CardData;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import java.util.Map;
 import java.util.UUID;
@@ -12,6 +11,8 @@ import java.util.UUID;
 /**
  * In-process stand-in for a card network. Specific test card numbers trigger specific outcomes so
  * every branch can be exercised end to end; any other valid card is approved.
+ *
+ * <p>Not a bean on its own: {@link AcquirerConfig} wraps it in {@link ResilientAcquirerGateway}.
  *
  * <table>
  *   <tr><th>Card number</th><th>Outcome</th></tr>
@@ -23,7 +24,6 @@ import java.util.UUID;
  *   <tr><td>4000 0000 0000 0119</td><td>91 issuer unavailable (soft failure)</td></tr>
  * </table>
  */
-@Component
 public class SimulatedAcquirer implements AcquirerGateway {
 
     private static final Logger log = LoggerFactory.getLogger(SimulatedAcquirer.class);
