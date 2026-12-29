@@ -5,7 +5,6 @@ import io.github.ayushagra63.payments.TestcontainersConfiguration;
 import io.github.ayushagra63.payments.common.Money;
 import io.github.ayushagra63.payments.ledger.LedgerStore.Discrepancy;
 import io.github.ayushagra63.payments.payment.PaymentService;
-import io.github.ayushagra63.payments.payment.api.CurrentMerchant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -55,8 +54,6 @@ class LedgerIntegrationTest {
     @Autowired
     PaymentService service;
 
-    @Autowired
-    CurrentMerchant merchant;
 
     // ---- what gets posted ---------------------------------------------------------------------
 
@@ -133,12 +130,12 @@ class LedgerIntegrationTest {
         UUID id = UUID.fromString(idOf(createPayment(APPROVE, 1_000, false)));
 
         tx.executeWithoutResult(status -> {
-            service.capture(merchant.id(), id, null);   // joins this transaction
+            service.capture(TestcontainersConfiguration.MERCHANT_ID, id, null);   // joins this transaction
             assertThat(ledger.entriesFor(id)).hasSize(1);
             status.setRollbackOnly();
         });
 
-        assertThat(service.get(merchant.id(), id).getStatus().name()).isEqualTo("AUTHORIZED");
+        assertThat(service.get(TestcontainersConfiguration.MERCHANT_ID, id).getStatus().name()).isEqualTo("AUTHORIZED");
         assertThat(ledger.entriesFor(id)).isEmpty();
     }
 

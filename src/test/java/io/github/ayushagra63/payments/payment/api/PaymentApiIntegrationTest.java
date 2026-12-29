@@ -47,8 +47,6 @@ class PaymentApiIntegrationTest {
     @Autowired
     PaymentService service;
 
-    @Autowired
-    CurrentMerchant merchant;
 
     // ---- happy paths -------------------------------------------------------------------------
 
@@ -233,7 +231,7 @@ class PaymentApiIntegrationTest {
                     ready.countDown();
                     go.await();
                     try {
-                        service.refund(merchant.id(), paymentId, Money.of(5_000, "USD"), "race");
+                        service.refund(TestcontainersConfiguration.MERCHANT_ID, paymentId, Money.of(5_000, "USD"), "race");
                         return true;
                     } catch (PaymentRuleException e) {
                         return false;

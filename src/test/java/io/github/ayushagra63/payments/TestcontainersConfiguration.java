@@ -2,10 +2,13 @@ package io.github.ayushagra63.payments;
 
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
-import org.springframework.test.context.DynamicPropertyRegistrar;
+import org.springframework.http.HttpHeaders;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 /**
  * Real PostgreSQL and Kafka in Docker for tests. {@code @ServiceConnection} wires the datasource and
@@ -13,6 +16,15 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
+
+    // These three mirror src/test/resources/application.properties.
+
+    /** The merchant every test acts for unless it sends another key. */
+    public static final String MERCHANT_ID = "mch_demo";
+    /** Bootstrap key of {@link #MERCHANT_ID}: for tests and local runs only. */
+    public static final String API_KEY = "sk_local_development_key_not_for_production_use";
+    /** Fixed AES-256 key (base64 of 32 bytes): for tests and local runs only. */
+    public static final String ENCRYPTION_KEY = "bG9jYWwtZGV2LWtleS1ub3QtZm9yLXByb2R1Y3Rpb24=";
 
     @Bean
     @ServiceConnection
@@ -26,9 +38,9 @@ public class TestcontainersConfiguration {
         return new KafkaContainer("apache/kafka:4.1.1");
     }
 
-    /** Tests and local runs use plain http://localhost webhook receivers. */
+    /** Every MockMvc request is authenticated as {@link #MERCHANT_ID} unless it sets its own Authorization. */
     @Bean
-    DynamicPropertyRegistrar localWebhookUrls() {
-        return registry -> registry.add("payments.webhooks.allow-insecure-urls", () -> "true");
+    MockMvcBuilderCustomizer authenticateAsDemoMerchant() {
+        return builder -> builder.defaultRequest(get("/").header(HttpHeaders.AUTHORIZATION, "Bearer " + API_KEY));
     }
 }

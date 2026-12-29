@@ -8,11 +8,14 @@ import java.time.Duration;
  * @param maxAttempts       delivery attempts per event before it goes to the dead-letter topic
  * @param initialBackoff    wait before the first retry; doubles each time
  * @param allowInsecureUrls accept plain {@code http://} endpoints — for local development and tests only
+ * @param allowPrivateNetworks deliver to loopback/private addresses (e.g. {@code localhost}) — for local
+ *                          development and tests only; in production this would allow SSRF
  * @param deliveryRetention how long inbox rows are kept; must exceed how long Kafka can redeliver an event
  */
 @ConfigurationProperties("payments.webhooks")
 public record WebhookProperties(String consumerGroup, Duration connectTimeout, Duration readTimeout, int maxAttempts,
-                                Duration initialBackoff, boolean allowInsecureUrls, Duration deliveryRetention) {
+                                Duration initialBackoff, boolean allowInsecureUrls, boolean allowPrivateNetworks,
+                                Duration deliveryRetention) {
 
     public WebhookProperties {
         if (consumerGroup == null || consumerGroup.isBlank()) {

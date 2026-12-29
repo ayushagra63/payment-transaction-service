@@ -2,6 +2,14 @@ package io.github.ayushagra63.payments.webhook;
 
 import io.github.ayushagra63.payments.outbox.OutboxProperties;
 import io.github.ayushagra63.payments.webhook.WebhookDispatcher.UnreadableEventException;
+import org.apache.hc.client5.http.DnsResolver;
+import org.apache.hc.client5.http.SystemDefaultDnsResolver;
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.core5.util.Timeout;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.common.TopicPartition;
 import org.slf4j.Logger;
@@ -9,7 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
@@ -19,7 +27,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.client.RestClient;
 
-import java.net.http.HttpClient;
 import java.time.Clock;
 
 @Configuration(proxyBeanMethods = false)
@@ -38,18 +45,44 @@ public class WebhookConfig {
     }
 
     /**
-     * Short timeouts (a slow merchant must not stall the consumer) and no redirects (a redirect could point
-     * the signed request somewhere the merchant never registered).
+     * The one place the "public addresses only" rule lives: used to check URLs at registration and, inside the
+     * HTTP client, for every connection.
      */
     @Bean
-    RestClient webhookRestClient(WebhookProperties props) {
-        HttpClient client = HttpClient.newBuilder()
-                .connectTimeout(props.connectTimeout())
-                .followRedirects(HttpClient.Redirect.NEVER)
+    PublicOnlyDnsResolver webhookDnsResolver() {
+        return new PublicOnlyDnsResolver(SystemDefaultDnsResolver.INSTANCE);
+    }
+
+    /**
+     * Short timeouts (a slow merchant must not stall the consumer), no redirects (a redirect could point the
+     * signed request somewhere the merchant never registered), no automatic retries (the Kafka error handler
+     * owns retries) and no cookies (one merchant's receiver must not set state seen by another's). Every
+     * connection resolves through {@link PublicOnlyDnsResolver} unless private networks are allowed.
+     */
+    @Bean(destroyMethod = "close")
+    CloseableHttpClient webhookHttpClient(WebhookProperties props, PublicOnlyDnsResolver publicOnly) {
+        DnsResolver dns = props.allowPrivateNetworks() ? SystemDefaultDnsResolver.INSTANCE : publicOnly;
+        var connections = PoolingHttpClientConnectionManagerBuilder.create()
+                .setDnsResolver(dns)
+                .setDefaultConnectionConfig(ConnectionConfig.custom()
+                        .setConnectTimeout(Timeout.of(props.connectTimeout()))
+                        .setSocketTimeout(Timeout.of(props.readTimeout()))
+                        .build())
                 .build();
-        var factory = new JdkClientHttpRequestFactory(client);
-        factory.setReadTimeout(props.readTimeout());
-        return RestClient.builder().requestFactory(factory).build();
+        return HttpClients.custom()
+                .setConnectionManager(connections)
+                .setDefaultRequestConfig(RequestConfig.custom()
+                        .setResponseTimeout(Timeout.of(props.readTimeout()))
+                        .build())
+                .disableRedirectHandling()
+                .disableAutomaticRetries()
+                .disableCookieManagement()
+                .build();
+    }
+
+    @Bean
+    RestClient webhookRestClient(CloseableHttpClient webhookHttpClient) {
+        return RestClient.builder().requestFactory(new HttpComponentsClientHttpRequestFactory(webhookHttpClient)).build();
     }
 
     /**

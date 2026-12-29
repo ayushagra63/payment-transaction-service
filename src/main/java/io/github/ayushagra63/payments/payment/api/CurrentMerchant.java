@@ -1,25 +1,26 @@
 package io.github.ayushagra63.payments.payment.api;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
 
 /**
- * Resolves which merchant the current request acts for.
- *
- * <p>Until API-key authentication lands, every request belongs to the configured demo merchant.
- * Keeping the lookup behind this one class means authentication can replace it without touching
- * the controller or the service.
+ * Resolves which merchant the current request acts for: the owner of the API key that
+ * {@code ApiKeyAuthFilter} verified. Controllers and filters depend only on this class, so they never
+ * see how authentication works.
  */
 @Component
 public class CurrentMerchant {
 
-    private final String defaultMerchantId;
+    public static final String ATTRIBUTE = CurrentMerchant.class.getName() + ".id";
 
-    public CurrentMerchant(@Value("${payments.default-merchant-id}") String defaultMerchantId) {
-        this.defaultMerchantId = defaultMerchantId;
-    }
-
+    /** @throws IllegalStateException outside an authenticated request — a wiring bug, never a client error */
     public String id() {
-        return defaultMerchantId;
+        RequestAttributes request = RequestContextHolder.getRequestAttributes();
+        Object id = request == null ? null : request.getAttribute(ATTRIBUTE, RequestAttributes.SCOPE_REQUEST);
+        if (!(id instanceof String merchantId)) {
+            throw new IllegalStateException("No authenticated merchant for this request");
+        }
+        return merchantId;
     }
 }

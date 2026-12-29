@@ -76,6 +76,11 @@
             <version>${springdoc.version}</version>
         </dependency>
         <dependency>
+            <!-- Webhook delivery: its pluggable DNS resolver lets us refuse private addresses at connect time -->
+            <groupId>org.apache.httpcomponents.client5</groupId>
+            <artifactId>httpclient5</artifactId>
+        </dependency>
+        <dependency>
             <groupId>io.github.resilience4j</groupId>
             <artifactId>resilience4j-spring-boot4</artifactId>
             <version>${resilience4j.version}</version>

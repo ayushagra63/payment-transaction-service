@@ -100,8 +100,14 @@ class WebhookIntegrationTest {
                 .andReturn().getResponse().getContentAsString();
         UUID id = UUID.fromString(JsonPath.read(body, "$.id"));
 
-        assertThat(jdbc.queryForObject("select secret from webhook_endpoints where id = ?", String.class, id))
-                .isEqualTo(JsonPath.read(body, "$.secret"));
+        String secret = JsonPath.read(body, "$.secret");
+        // At rest the secret is AES-GCM ciphertext; the store decrypts it back to exactly what the merchant got.
+        String stored = jdbc.queryForObject("select secret_ciphertext from webhook_endpoints where id = ?",
+                String.class, id);
+        assertThat(stored).startsWith("v1:").doesNotContain(secret).doesNotContain(secret.substring("whsec_".length()));
+        assertThat(store.findEnabled(TestcontainersConfiguration.MERCHANT_ID))
+                .filteredOn(e -> e.id().equals(id)).singleElement()
+                .extracting(Endpoint::secret).isEqualTo(secret);
         // Don't leave the shared demo merchant with an extra endpoint for other test classes.
         jdbc.update("update webhook_endpoints set enabled = false where id = ?", id);
     }

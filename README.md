@@ -2,8 +2,8 @@
 
 A card payment service built the way production payment systems are: exact money arithmetic, a
 strict payment state machine, an append-only audit trail, and PCI-aware card handling — with
-idempotent APIs, a transactional outbox to Kafka, a double-entry ledger and a resilient acquirer
-client — with ML fraud scoring on the roadmap.
+idempotent APIs, a transactional outbox to Kafka, a double-entry ledger, a resilient acquirer
+client, and per-merchant API keys, rate limits and encrypted secrets — with ML fraud scoring on the roadmap.
 
 **Stack:** Java 21 · Spring Boot 4 · PostgreSQL 16 · Flyway · Kafka · Resilience4j · Testcontainers · (ONNX Runtime, Spring AI — upcoming)
 
@@ -46,6 +46,14 @@ stateDiagram-v2
 | Reconciliation job | Hourly, compares `captured − refunded` on each recently changed payment with its `merchant_payable` postings and logs every mismatch (e.g. a hand-edited row). |
 | Retry only soft decline codes | 91/96 mean "not processed", so retrying cannot charge twice. Hard declines are never retried (networks fine merchants for it), and timeouts/errors are never retried because the outcome is unknown. |
 | Circuit breaker that ignores hard declines | "Insufficient funds" is a healthy acquirer answering quickly; only soft codes, timeouts and errors count, so a burst of declines can't cut every merchant off. |
+| API keys stored as SHA-256 hashes, looked up on every request | A database leak yields no usable keys. A slow password hash is unnecessary because keys are 256 random bits, not guessable passwords. No cache, so revoking a key takes effect on the very next request. |
+| One identical `401` for a missing, unknown, malformed or revoked key | The response never reveals which keys exist. Only `/v1` is protected; health and docs stay open. |
+| Filters run authenticate → rate limit → idempotency | Idempotency keys are scoped to the authenticated merchant, and a `401`/`429` never reaches the idempotency table, so it cannot burn a key. |
+| Per-merchant rate limit (Resilience4j `RateLimiter`, already a dependency) | One merchant's burst or runaway retry loop cannot starve the others. Limiters exist only for authenticated merchants, so their number stays bounded. In memory per instance — a shared limit across instances would need Redis. |
+| Webhook secrets encrypted with AES-256-GCM | They cannot be hashed (each delivery needs the original to sign), so they are encrypted with a random nonce per value. The row id is bound in as associated data, so a ciphertext copied onto another row fails to decrypt. The app refuses to start without a valid key. |
+| Existing secrets encrypted by a Java Flyway migration | `V7__EncryptWebhookSecrets` needs the key, so it is a Spring bean; it encrypts every row and drops the plaintext column in one transaction. |
+| Responses marked `Cache-Control: no-store` are never stored for idempotent replay | They carry a secret (a new API key or webhook secret); storing them would keep that secret in plaintext for 24 h. |
+| SSRF guard inside the webhook client's DNS resolver | Endpoints must resolve to public addresses only (no loopback, RFC 1918, link-local/cloud metadata, CGNAT, ULA, or IPv4 hidden in IPv6). Checked at registration for a friendly `400`, and again on every connection, because DNS can be changed after registration (DNS rebinding). The JDK `HttpClient` has no resolver hook, so delivery uses Apache HttpClient 5. |
 | `Retry(CircuitBreaker(TimeLimiter(call)))` | Each attempt is timed and counted; an open breaker stops retries at once. Thresholds are YAML, the decline-code rules are Java (`ResilientAcquirerGateway`). |
 
 ## API
@@ -62,6 +70,12 @@ stateDiagram-v2
 | `GET` | `/v1/payments/{id}/ledger` | Ledger entries (balanced debit/credit postings) for a payment |
 | `GET` | `/v1/ledger/balances` | This merchant's balance per account and currency |
 | `POST` | `/v1/webhook-endpoints` | Register an HTTPS endpoint for this merchant's events (returns the signing secret once) |
+| `POST` | `/v1/api-keys` | Create another API key for this merchant (returned once) |
+| `DELETE` | `/v1/api-keys/{id}` | Revoke one of this merchant's keys |
+
+Every `/v1` request needs `Authorization: Bearer <api key>`. To rotate a key without downtime: create a new
+one, deploy it, then revoke the old one. Each merchant may send 100 requests per second; beyond that the
+answer is `429 rate_limited` with `Retry-After`.
 
 Interactive docs at `/docs` once running.
 
@@ -77,6 +91,8 @@ can then be retried safely — the customer is charged once.
 | Same key, same request, still running | `409` `idempotency_request_in_progress` + `Retry-After: 1` |
 | Same key, **different** request | `422` `idempotency_key_reused` |
 | Request failed validation (`400`), was throttled (`429`) or hit a server error (`5xx`) | Key released — fix and retry with the same key |
+| Request was not authenticated (`401`) | Never reaches the idempotency check; the key is untouched |
+| Response contains a secret (new API key, webhook secret) | Not stored; a retry creates a new one |
 
 How it works: one atomic `INSERT … ON CONFLICT` on `(merchant_id, idempotency_key)` makes PostgreSQL
 the referee, so of N concurrent requests exactly one runs (a test fires 50 in parallel over real HTTP:
@@ -85,7 +101,9 @@ and *canonical* JSON (sorted keys, no whitespace), so a client re-serializing it
 replay. A lease (30 s) lets a retry take over a key whose owner crashed mid-request.
 
 ```bash
-curl -s localhost:8080/v1/payments -H 'Content-Type: application/json' -d '{
+API_KEY=sk_local_development_key_not_for_production_use    # local development key (see Running)
+curl -s localhost:8080/v1/payments -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' -d '{
   "amount": {"value": 1999, "currency": "USD"},
   "card":   {"number": "4242424242424242", "expMonth": 12, "expYear": 2031, "cvc": "123"},
   "capture": true,
@@ -122,7 +140,7 @@ boolean ok = WebhookSigner.verify(secret, headers.get("webhook-id"), headers.get
         rawBody, headers.get("webhook-signature"), Instant.now(), Duration.ofMinutes(5));
 ```
 
-Verify the **raw** body before parsing it, reject timestamps older than five minutes, and answer `2xx`
+Endpoint URLs must use HTTPS and resolve to a public internet address. Verify the **raw** body before parsing it, reject timestamps older than five minutes, and answer `2xx`
 quickly. Non-`2xx` responses are retried (0.5 s, 1 s, 2 s), then the event goes to `payments.events.DLT`.
 
 ### Ledger
@@ -169,8 +187,17 @@ Requires JDK 21+ and Docker.
 ```bash
 ./mvnw test                     # unit + integration tests (Testcontainers starts PostgreSQL and Kafka)
 ./mvnw spring-boot:test-run     # run locally against throwaway PostgreSQL and Kafka containers
-# or
-docker compose up -d && ./mvnw spring-boot:run
+```
+
+`spring-boot:test-run` uses the development settings in `src/test/resources/application.properties`,
+including the API key `sk_local_development_key_not_for_production_use` for merchant `mch_demo`.
+To run against `docker compose` instead, provide the keys yourself:
+
+```bash
+docker compose up -d
+export PAYMENTS_ENCRYPTION_KEY=$(openssl rand -base64 32)      # keep it: it decrypts stored webhook secrets
+export BOOTSTRAP_MERCHANT_ID=mch_demo BOOTSTRAP_API_KEY=sk_$(openssl rand -hex 32)
+./mvnw spring-boot:run
 ```
 
 ## Roadmap
@@ -179,7 +206,8 @@ docker compose up -d && ./mvnw spring-boot:run
 - [x] Idempotency keys (request fingerprint, response replay, concurrent-request handling)
 - [x] Transactional outbox → Kafka, HMAC-signed webhooks, dead-letter topic
 - [x] Double-entry ledger and reconciliation
-- [ ] API-key auth per merchant, card vault tokenization, rate limiting
+- [x] API-key auth per merchant, per-merchant rate limiting, encrypted webhook secrets, SSRF guard
+- [ ] Card vault tokenization
 - [x] Acquirer resilience: timeouts, circuit breaker, decline-code-aware retry
 - [ ] ML fraud scoring (ONNX) with explainable reasons
 - [ ] MCP server for natural-language payment operations

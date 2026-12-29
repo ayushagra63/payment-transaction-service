@@ -1,5 +1,6 @@
 package io.github.ayushagra63.payments.common;
 
+import io.github.ayushagra63.payments.auth.ApiKeyController.ApiKeyNotFoundException;
 import io.github.ayushagra63.payments.payment.acquirer.AcquirerException;
 import io.github.ayushagra63.payments.payment.acquirer.AcquirerUnavailableException;
 import io.github.ayushagra63.payments.payment.card.InvalidCardException;
@@ -31,6 +32,11 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(PaymentNotFoundException.class)
     ProblemDetail notFound(PaymentNotFoundException e) {
         return problem(HttpStatus.NOT_FOUND, "payment_not_found", "Payment not found", e.getMessage());
+    }
+
+    @ExceptionHandler(ApiKeyNotFoundException.class)
+    ProblemDetail apiKeyNotFound(ApiKeyNotFoundException e) {
+        return problem(HttpStatus.NOT_FOUND, "api_key_not_found", "API key not found", e.getMessage());
     }
 
     @ExceptionHandler(PaymentRuleException.class)

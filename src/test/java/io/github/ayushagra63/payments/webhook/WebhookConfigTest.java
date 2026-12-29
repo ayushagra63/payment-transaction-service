@@ -13,7 +13,7 @@ class WebhookConfigTest {
 
     @SuppressWarnings("unchecked")
     private final DefaultErrorHandler handler = new WebhookConfig().kafkaErrorHandler(mock(KafkaTemplate.class),
-            new WebhookProperties(null, null, null, 0, null, false, null));
+            new WebhookProperties(null, null, null, 0, null, false, false, null));
 
     @Test
     void unreadableEventsAreNeverRetried() {

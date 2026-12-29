@@ -33,7 +33,13 @@ spring:
       concurrency: 3                        # one consumer thread per partition
 
 payments:
-  default-merchant-id: ${DEFAULT_MERCHANT_ID:mch_demo}
+  # AES-256-GCM key for secrets stored at rest (webhook signing secrets). Required: the app refuses to start
+  # without it. Generate with `openssl rand -base64 32`; keep it in a secret manager, never in this file.
+  encryption-key: ${PAYMENTS_ENCRYPTION_KEY:}
+  auth:
+    # Optional first key for a fresh environment (inserted at startup if absent); use it to create real keys.
+    bootstrap-merchant-id: ${BOOTSTRAP_MERCHANT_ID:}
+    bootstrap-api-key: ${BOOTSTRAP_API_KEY:}
   idempotency:
     ttl: PT24H                # keys and stored responses are remembered for 24 hours
     lease: PT30S              # must exceed the slowest request (acquirer timeouts keep it far below)
@@ -55,6 +61,7 @@ payments:
     max-attempts: 4           # then the event goes to payments.events.DLT
     initial-backoff: PT0.5S   # doubles per retry: 0.5 s, 1 s, 2 s
     allow-insecure-urls: ${WEBHOOKS_ALLOW_INSECURE_URLS:false}   # true only for local http:// receivers
+    allow-private-networks: ${WEBHOOKS_ALLOW_PRIVATE_NETWORKS:false}   # true only for localhost receivers (SSRF guard off)
     delivery-retention: P14D
     cleanup-interval: PT1H
   ledger:
@@ -79,6 +86,12 @@ resilience4j:
         failure-rate-threshold: 50    # open when half of them were soft failures, timeouts or errors
         wait-duration-in-open-state: 10s
         permitted-number-of-calls-in-half-open-state: 3
+  ratelimiter:
+    configs:
+      merchant:                       # one limiter per merchant (RateLimitFilter), in memory per instance
+        limit-for-period: 100         # requests...
+        limit-refresh-period: 1s      # ...per second
+        timeout-duration: 0s          # never queue a request: answer 429 at once
   retry:
     instances:
       acquirer:

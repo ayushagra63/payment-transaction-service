@@ -2,7 +2,6 @@ package io.github.ayushagra63.payments.idempotency;
 
 import com.jayway.jsonpath.JsonPath;
 import io.github.ayushagra63.payments.TestcontainersConfiguration;
-import io.github.ayushagra63.payments.payment.api.CurrentMerchant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -50,8 +49,6 @@ class IdempotencyIntegrationTest {
     @Autowired
     IdempotencyStore store;
 
-    @Autowired
-    CurrentMerchant merchant;
 
     @LocalServerPort
     int port;
@@ -151,7 +148,7 @@ class IdempotencyIntegrationTest {
         String key = newKey();
         String body = paymentBody("order-inflight", 500);
         // Simulate an in-flight request by claiming the key directly.
-        var claim = store.claim(merchant.id(), key, "POST", "/v1/payments", RequestFingerprint.of("POST", "/v1/payments",
+        var claim = store.claim(TestcontainersConfiguration.MERCHANT_ID, key, "POST", "/v1/payments", RequestFingerprint.of("POST", "/v1/payments",
                 body.getBytes()));
         assertThat(claim).isInstanceOf(IdempotencyStore.Acquired.class);
 
@@ -223,6 +220,7 @@ class IdempotencyIntegrationTest {
                     start.await();
                     return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v1/payments"))
                             .header("Content-Type", "application/json")
+                            .header("Authorization", "Bearer " + TestcontainersConfiguration.API_KEY)
                             .header(IdempotencyFilter.HEADER, key)
                             .POST(HttpRequest.BodyPublishers.ofString(body))
                             .build(), HttpResponse.BodyHandlers.ofString());
@@ -273,7 +271,7 @@ class IdempotencyIntegrationTest {
                         insert into idempotency_keys (merchant_id, idempotency_key, request_method, request_path,
                             request_hash, status, lock_token, locked_until, response_status, created_at, expires_at)
                         values (?, ?, 'POST', '/v1/payments', ?, ?, ?, ?, 201, now() - interval '2 days', ?)""",
-                merchant.id(), key, hash, status, UUID.randomUUID(),
+                TestcontainersConfiguration.MERCHANT_ID, key, hash, status, UUID.randomUUID(),
                 lockedUntil == null ? null : java.sql.Timestamp.from(lockedUntil), java.sql.Timestamp.from(expiresAt));
     }
 }

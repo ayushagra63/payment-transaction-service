@@ -4,6 +4,7 @@ import io.github.ayushagra63.payments.common.Ids;
 import io.github.ayushagra63.payments.payment.api.CurrentMerchant;
 import io.github.ayushagra63.payments.webhook.WebhookStore.Endpoint;
 import jakarta.validation.Valid;
+import org.apache.hc.client5.http.DnsResolver;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.CacheControl;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.UnknownHostException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Locale;
@@ -35,13 +37,15 @@ public class WebhookEndpointController {
     private final WebhookStore store;
     private final CurrentMerchant merchant;
     private final WebhookProperties props;
+    private final PublicOnlyDnsResolver publicOnly;
     private final Clock clock;
 
     public WebhookEndpointController(WebhookStore store, CurrentMerchant merchant, WebhookProperties props,
-                                     Clock clock) {
+                                     PublicOnlyDnsResolver publicOnly, Clock clock) {
         this.store = store;
         this.merchant = merchant;
         this.props = props;
+        this.publicOnly = publicOnly;
         this.clock = clock;
     }
 
@@ -49,12 +53,29 @@ public class WebhookEndpointController {
     @PostMapping
     public ResponseEntity<EndpointCreatedResponse> create(@Valid @RequestBody CreateEndpointRequest request) {
         String url = validatedUrl(request.url(), props.allowInsecureUrls());
+        if (!props.allowPrivateNetworks()) {
+            requirePublicHost(URI.create(url).getHost(), publicOnly);
+        }
         var endpoint = new Endpoint(Ids.newId(), merchant.id(), url, WebhookSigner.newSecret(), clock.instant());
         store.insert(endpoint);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .cacheControl(CacheControl.noStore())   // the body contains a secret
                 .body(new EndpointCreatedResponse(endpoint.id(), endpoint.url(), endpoint.secret(),
                         endpoint.createdAt()));
+    }
+
+    /**
+     * Early, friendly rejection of URLs that point into a private network. Delivery checks again on every
+     * connection ({@link PublicOnlyDnsResolver}), because DNS can change after registration.
+     */
+    static void requirePublicHost(String host, DnsResolver resolver) {
+        try {
+            resolver.resolve(host);
+        } catch (PublicOnlyDnsResolver.NonPublicAddressException e) {
+            throw new IllegalArgumentException("url must point to a public internet address");
+        } catch (UnknownHostException e) {
+            throw new IllegalArgumentException("url host does not resolve");
+        }
     }
 
     /** Throws IllegalArgumentException (mapped to 400 invalid_request) for anything but a plain HTTPS URL. */
