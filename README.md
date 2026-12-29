@@ -212,3 +212,7 @@ export BOOTSTRAP_MERCHANT_ID=mch_demo BOOTSTRAP_API_KEY=sk_$(openssl rand -hex 3
 - [ ] ML fraud scoring (ONNX) with explainable reasons
 - [ ] MCP server for natural-language payment operations
 - [ ] OpenTelemetry, Prometheus/Grafana, CI pipeline, load tests
+
+## License
+
+MIT — see [LICENSE](LICENSE).
