@@ -22,6 +22,7 @@
         <testcontainers.version>2.0.5</testcontainers.version>
         <springdoc.version>3.3.1</springdoc.version>
         <resilience4j.version>2.4.0</resilience4j.version>
+        <onnxruntime.version>1.32.0</onnxruntime.version>
     </properties>
 
     <dependencyManagement>
@@ -85,6 +86,12 @@
             <artifactId>resilience4j-spring-boot4</artifactId>
             <version>${resilience4j.version}</version>
         </dependency>
+        <dependency>
+            <!-- Fraud scoring: runs the ONNX model in-process (native library bundled for Linux and macOS) -->
+            <groupId>com.microsoft.onnxruntime</groupId>
+            <artifactId>onnxruntime</artifactId>
+            <version>${onnxruntime.version}</version>
+        </dependency>
 
         <!-- Test -->
         <dependency>
@@ -124,6 +131,14 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <!-- ONNX Runtime loads its native library via System.load; JDK 24+ warns unless native access is enabled -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <argLine>--enable-native-access=ALL-UNNAMED</argLine>
+                </configuration>
             </plugin>
         </plugins>
     </build>
