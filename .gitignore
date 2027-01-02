@@ -5,6 +5,7 @@ target/
 .DS_Store
 .env
 *.log
+__pycache__/
 # local AI-assistant config must never be committed
 .claude/
 CLAUDE*.md

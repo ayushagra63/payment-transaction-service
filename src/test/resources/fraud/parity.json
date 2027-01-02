@@ -1,0 +1,163 @@
+{
+  "modelVersion": "fraud-lr-v1",
+  "featureNames": [
+    "amount_log10",
+    "card_first_seen",
+    "card_attempts_1h",
+    "card_declines_24h"
+  ],
+  "declineThreshold": 0.9,
+  "amountCurrencies": [
+    "USD"
+  ],
+  "amountLog10Neutral": 1.7921408414840698,
+  "cases": [
+    {
+      "name": "everyday_usd",
+      "amountMinor": 4000,
+      "currency": "USD",
+      "cardFirstSeen": false,
+      "cardAttempts1h": 0,
+      "cardDeclines24h": 0,
+      "features": [
+        1.6127838567197355,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.0006472340396140773,
+      "contributions": [
+        -0.41228474940309867,
+        -1.131363464823756,
+        -0.36311360859361724,
+        -0.2614979729563205
+      ]
+    },
+    {
+      "name": "first_time_customer_2000_usd",
+      "amountMinor": 200000,
+      "currency": "USD",
+      "cardFirstSeen": true,
+      "cardAttempts1h": 0,
+      "cardDeclines24h": 0,
+      "features": [
+        3.3012470886362113,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.5400780533550287,
+      "contributions": [
+        3.468957093893807,
+        2.4902067251793696,
+        -0.36311360859361724,
+        -0.2614979729563205
+      ]
+    },
+    {
+      "name": "first_time_customer_100000_jpy",
+      "amountMinor": 100000,
+      "currency": "JPY",
+      "cardFirstSeen": true,
+      "cardAttempts1h": 0,
+      "cardDeclines24h": 0,
+      "features": [
+        1.7921408414840698,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.03528753814437986,
+      "contributions": [
+        0.0,
+        2.4902067251793696,
+        -0.36311360859361724,
+        -0.2614979729563205
+      ]
+    },
+    {
+      "name": "three_digit_currency_bhd",
+      "amountMinor": 12345,
+      "currency": "BHD",
+      "cardFirstSeen": false,
+      "cardAttempts1h": 1,
+      "cardDeclines24h": 0,
+      "features": [
+        1.7921408414840698,
+        0.0,
+        1.0,
+        0.0
+      ],
+      "probability": 0.004519104898655833,
+      "contributions": [
+        0.0,
+        -1.131363464823756,
+        1.1718448077211352,
+        -0.2614979729563205
+      ]
+    },
+    {
+      "name": "one_retry_after_a_decline",
+      "amountMinor": 5000,
+      "currency": "USD",
+      "cardFirstSeen": false,
+      "cardAttempts1h": 1,
+      "cardDeclines24h": 1,
+      "features": [
+        1.7075701760979363,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "probability": 0.03313016247461012,
+      "contributions": [
+        -0.1944011151264263,
+        -1.131363464823756,
+        1.1718448077211352,
+        1.9541953697489536
+      ]
+    },
+    {
+      "name": "enforce_case",
+      "amountMinor": 100,
+      "currency": "USD",
+      "cardFirstSeen": false,
+      "cardAttempts1h": 4,
+      "cardDeclines24h": 4,
+      "features": [
+        0.3010299956639812,
+        0.0,
+        4.0,
+        4.0
+      ],
+      "probability": 0.9904833048135799,
+      "contributions": [
+        -3.427591264233571,
+        -1.131363464823756,
+        5.7767200566653925,
+        8.601275397864775
+      ]
+    },
+    {
+      "name": "counts_above_cap",
+      "amountMinor": 100,
+      "currency": "USD",
+      "cardFirstSeen": false,
+      "cardAttempts1h": 35,
+      "cardDeclines24h": 27,
+      "features": [
+        0.3010299956639812,
+        0.0,
+        20.0,
+        20.0
+      ],
+      "probability": 1.0,
+      "contributions": [
+        -3.427591264233571,
+        -1.131363464823756,
+        30.336054717701433,
+        44.052368881149164
+      ]
+    }
+  ]
+}
